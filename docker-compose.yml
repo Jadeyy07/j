@@ -1,0 +1,65 @@
+version: '3.8'
+services:
+  postgres:
+    image: postgis/postgis:15-3.4
+    container_name: ds_postgis
+    environment:
+      POSTGRES_DB: disaster
+      POSTGRES_USER: ds_user
+      POSTGRES_PASSWORD: ds_pass
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./data/initdb:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+
+  tileserver:
+    image: klokantech/tileserver-gl-light
+    container_name: ds_tileserver
+    environment:
+      - PORT=8080
+    volumes:
+      - ./data/tiles:/data
+    ports:
+      - "8080:8080"
+
+  osrm:
+    image: osrm/osrm-backend:latest
+    container_name: ds_osrm
+    volumes:
+      - ./data:/data
+    command: >
+      sh -c "if [ ! -f /data/phl-latest.osm.pbf ]; then echo 'Place your OSM PBF at ./data/phl-latest.osm.pbf' && sleep infinity; fi
+      && osrm-extract -p /opt/car.lua /data/phl-latest.osm.pbf
+      && osrm-contract /data/phl-latest.osrm
+      && osrm-routed --algorithm mld /data/phl-latest.osrm"
+    ports:
+      - "5000:5000"
+
+  backend:
+    build: ./backend
+    container_name: ds_backend
+    environment:
+      DATABASE_URL: postgresql://ds_user:ds_pass@postgres:5432/disaster
+      OSRM_URL: http://osrm:5000/route/v1/
+      PAGASA_RAIN_API: ''
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - osrm
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: ds_nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+      - tileserver
+
+networks:
+  default:
+    driver: bridge
